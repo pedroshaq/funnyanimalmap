@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Animal World Map</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; overflow: hidden; }
+  body { font-family: 'Comic Sans MS', 'Trebuchet MS', Verdana, sans-serif; background: linear-gradient(#bfe9ff, #eaf9ff); display: flex; flex-direction: column; }
+  header { text-align: center; padding: 10px 6px 6px; flex: 0 0 auto; }
+  h1 { margin: 0; color: #1c5d99; font-size: 1.6em; text-shadow: 1px 1px 0 #fff; }
+  p.subtitle { margin: 2px 0 0; color: #2b5f8a; font-size: 0.95em; }
+  #map-wrap { position: relative; flex: 1 1 auto; margin: 8px; background: #cdeffd; border-radius: 18px; border: 5px solid #ffffff; box-shadow: 0 6px 18px rgba(0,0,0,0.15); overflow: hidden; }
+  #map-wrap svg { display: block; width: 100%; height: 100%; touch-action: none; }
+  .country, .state { fill: #a8d5a2; stroke: #ffffff; stroke-width: 0.6; cursor: pointer; }
+  .country:hover, .state:hover { fill: #6fbf6f; }
+  #hint { position: absolute; left: 12px; bottom: 10px; background: rgba(255,255,255,0.85); color: #1c5d99; font-size: 12px; padding: 4px 10px; border-radius: 10px; pointer-events: none; }
+  #backToWorld { display: none; position: absolute; left: 12px; top: 10px; background: #90caf9; color: #0d3b66; border: none; font-weight: bold; font-size: 13px; padding: 8px 14px; border-radius: 12px; cursor: pointer; z-index: 5; }
+  #overlay { display: none; position: fixed; inset: 0; background: rgba(20,40,60,0.55); align-items: center; justify-content: center; z-index: 50; padding: 14px; }
+  #overlay.show { display: flex; }
+  #modal { background: #fffef0; border-radius: 22px; max-width: 560px; width: 100%; max-height: 90vh; overflow-y: auto; padding: 20px 22px 24px; position: relative; box-shadow: 0 10px 30px rgba(0,0,0,0.3); border: 5px solid #ffd166; }
+  #closeBtn { position: absolute; top: 8px; right: 12px; background: #ff6b6b; color: white; border: none; width: 34px; height: 34px; border-radius: 50%; font-size: 18px; font-weight: bold; cursor: pointer; }
+  #closeBtn:hover { background: #ff4747; }
+  #modalHeader { display: flex; align-items: center; gap: 14px; margin-bottom: 12px; min-height: 50px; }
+  #modalHeader img.flag { width: 64px; border-radius: 6px; border: 2px solid #ddd; }
+  #modalHeader h2 { margin: 0; color: #1c5d99; font-size: 1.5em; }
+  .note { color: #6b6b3f; font-size: 0.9em; background: #fff6dd; border-radius: 10px; padding: 8px 10px; margin-bottom: 10px; }
+  .animal-card { display: flex; align-items: center; gap: 14px; background: #eafaf0; border-radius: 14px; padding: 10px 12px; margin-bottom: 10px; border: 2px solid #b7e4c7; }
+  .animal-card img { width: 76px; height: 76px; object-fit: cover; border-radius: 10px; flex: 0 0 auto; background: #d9f0e2; }
+  .animal-card .emoji-fallback { width: 76px; height: 76px; display: flex; align-items: center; justify-content: center; font-size: 2.3em; flex: 0 0 auto; }
+  .animal-card .name { font-weight: bold; color: #227a4b; font-size: 1.1em; margin: 0 0 2px; }
+  .animal-card .fact { margin: 0; color: #33513f; font-size: 0.95em; }
+  .spinner { text-align: center; color: #1c5d99; padding: 20px; font-size: 1.1em; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>&#127757; Animal World Map</h1>
+  <p class="subtitle">Tap a country to see its flag and animals. Tap USA to see its states!</p>
+</header>
+
+<div id="map-wrap">
+  <svg id="svg"></svg>
+  <button id="backToWorld">&larr; World map</button>
+  <div id="hint">Tap any country</div>
+</div>
+
+<div id="overlay">
+  <div id="modal">
+    <button id="closeBtn" aria-label="Close">&#10005;</button>
+    <div id="modalBody"></div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/topojson-client@3/dist/topojson-client.min.js"></script>
+<script>
+/* ---------- Curated country animal data, keyed by ISO 3166-1 numeric code ---------- */
+const CURATED = {
+"840":{name:"United States",cc:"us",isUSA:true},
+"124":{name:"Canada",cc:"ca",animals:[{t:"American beaver",e:"\u{1F9AB}",f:"Canada's national animal, builds dams."},{t:"Moose",e:"\u{1F98C}",f:"The biggest deer in the world."}]},
+"484":{name:"Mexico",cc:"mx",animals:[{t:"Axolotl",e:"\u{1F98E}",f:"A salamander that can regrow its tail."},{t:"Monarch butterfly",e:"\u{1F98B}",f:"Flies thousands of miles to Mexico each winter."}]},
+"76":{name:"Brazil",cc:"br",animals:[{t:"Scarlet macaw",e:"\u{1F99C}",f:"A colorful parrot of the Amazon."},{t:"Jaguar",e:"\u{1F406}",f:"The biggest wild cat in the Americas."}]},
+"32":{name:"Argentina",cc:"ar",animals:[{t:"Magellanic penguin",e:"\u{1F427}",f:"Waddles along the shores of Patagonia."},{t:"Guanaco",e:"\u{1F999}",f:"A wild cousin of the llama."}]},
+"152":{name:"Chile",cc:"cl",animals:[{t:"Andean condor",e:"\u{1F985}",f:"One of the largest flying birds in the world."},{t:"Chilean flamingo",e:"\u{1F9A9}",f:"Lives on salty Andean lakes."}]},
+"604":{name:"Peru",cc:"pe",animals:[{t:"Llama",e:"\u{1F999}",f:"Carries loads high in the Andes."},{t:"Andean cock-of-the-rock",e:"\u{1F426}",f:"Peru's bright orange national bird."}]},
+"170":{name:"Colombia",cc:"co",animals:[{t:"Andean condor",e:"\u{1F985}",f:"Colombia's national bird, huge wingspan."},{t:"Poison dart frog",e:"\u{1F438}",f:"Tiny and brightly colored."}]},
+"862":{name:"Venezuela",cc:"ve",animals:[{t:"Capybara",e:"\u{1F439}",f:"The world's biggest rodent."},{t:"Scarlet ibis",e:"\u{1F9A9}",f:"A bright red wading bird."}]},
+"68":{name:"Bolivia",cc:"bo",animals:[{t:"Andean condor",e:"\u{1F985}",f:"Soars above Bolivia's mountains."},{t:"Vicuña",e:"\u{1F999}",f:"A wild relative of the llama with soft wool."}]},
+"600":{name:"Paraguay",cc:"py",animals:[{t:"Jaguar",e:"\u{1F406}",f:"Prowls Paraguay's forests."},{t:"Giant anteater",e:"\u{1F994}",f:"Has a huge sticky tongue for eating ants."}]},
+"858":{name:"Uruguay",cc:"uy",animals:[{t:"Greater rhea",e:"\u{1F9A4}",f:"A large flightless bird of the grasslands."},{t:"Pampas deer",e:"\u{1F98C}",f:"Lives on Uruguay's open plains."}]},
+"218":{name:"Ecuador",cc:"ec",animals:[{t:"Galápagos tortoise",e:"\u{1F422}",f:"One of the longest-living animals on Earth."},{t:"Andean condor",e:"\u{1F985}",f:"Ecuador's national bird."}]},
+"328":{name:"Guyana",cc:"gy",animals:[{t:"Jaguar",e:"\u{1F406}",f:"Lives deep in Guyana's rainforest."},{t:"Harpy eagle",e:"\u{1F985}",f:"One of the most powerful eagles in the world."}]},
+"740":{name:"Suriname",cc:"sr",animals:[{t:"Jaguar",e:"\u{1F406}",f:"Roams Suriname's dense forests."},{t:"Giant otter",e:"\u{1F9A6}",f:"Hunts fish in noisy family groups."}]},
+"320":{name:"Guatemala",cc:"gt",animals:[{t:"Resplendent quetzal",e:"\u{1F426}",f:"A dazzling green bird, Guatemala's national symbol."},{t:"Jaguar",e:"\u{1F406}",f:"Roams the Guatemalan jungle."}]},
+"84":{name:"Belize",cc:"bz",animals:[{t:"Jaguar",e:"\u{1F406}",f:"Belize protects the world's first jaguar reserve."},{t:"Keel-billed toucan",e:"\u{1F99C}",f:"Belize's colorful national bird."}]},
+"340":{name:"Honduras",cc:"hn",animals:[{t:"Scarlet macaw",e:"\u{1F99C}",f:"Honduras's bright national bird."},{t:"Keel-billed toucan",e:"\u{1F99C}",f:"Famous for its huge rainbow beak."}]},
+"222":{name:"El Salvador",cc:"sv",animals:[{t:"Turquoise-browed motmot",e:"\u{1F426}",f:"El Salvador's colorful national bird."},{t:"White-tailed deer",e:"\u{1F98C}",f:"Common across the countryside."}]},
+"558":{name:"Nicaragua",cc:"ni",animals:[{t:"Baird's tapir",e:"\u{1F43D}",f:"A shy forest animal with a short trunk."},{t:"Jaguar",e:"\u{1F406}",f:"Lives in Nicaragua's rainforests."}]},
+"188":{name:"Costa Rica",cc:"cr",animals:[{t:"Resplendent quetzal",e:"\u{1F426}",f:"A jewel-colored bird of the cloud forest."},{t:"Three-toed sloth",e:"\u{1F9A5}",f:"Moves very slowly through the treetops."}]},
+"591":{name:"Panama",cc:"pa",animals:[{t:"Geoffroy's spider monkey",e:"\u{1F412}",f:"Swings through Panama's rainforest."},{t:"Harpy eagle",e:"\u{1F985}",f:"Panama's powerful national bird."}]},
+"192":{name:"Cuba",cc:"cu",animals:[{t:"Cuban crocodile",e:"\u{1F40A}",f:"Found only in Cuba's swamps."},{t:"Bee hummingbird",e:"\u{1F426}",f:"The smallest bird in the world."}]},
+"214":{name:"Dominican Republic",cc:"do",animals:[{t:"Rhinoceros iguana",e:"\u{1F98E}",f:"A big, bumpy-nosed lizard."},{t:"Hispaniolan solenodon",e:"\u{1F400}",f:"A rare, venomous, shrew-like mammal."}]},
+"332":{name:"Haiti",cc:"ht",animals:[{t:"Hispaniolan solenodon",e:"\u{1F400}",f:"An ancient, rare little mammal."},{t:"Rhinoceros iguana",e:"\u{1F98E}",f:"A bumpy-horned island lizard."}]},
+"388":{name:"Jamaica",cc:"jm",animals:[{t:"Jamaican iguana",e:"\u{1F98E}",f:"Once thought extinct, now protected."},{t:"Red-billed streamertail",e:"\u{1F426}",f:"Jamaica's dazzling national bird."}]},
+"44":{name:"Bahamas",cc:"bs",animals:[{t:"Bahama parrot",e:"\u{1F99C}",f:"A colorful parrot found in pine forests."},{t:"Bottlenose dolphin",e:"\u{1F42C}",f:"Swims in the Bahamas' clear waters."}]},
+"780":{name:"Trinidad and Tobago",cc:"tt",animals:[{t:"Scarlet ibis",e:"\u{1F9A9}",f:"A bright red bird, national symbol."},{t:"Leatherback sea turtle",e:"\u{1F422}",f:"The largest sea turtle, nests on local beaches."}]},
+"52":{name:"Barbados",cc:"bb",animals:[{t:"Green monkey",e:"\u{1F412}",f:"Brought long ago, now common on the island."},{t:"Hawksbill sea turtle",e:"\u{1F422}",f:"Nests on Barbados's beaches."}]},
+"304":{name:"Greenland",cc:"gl",animals:[{t:"Muskox",e:"\u{1F402}",f:"A shaggy Arctic animal with curved horns."},{t:"Arctic fox",e:"\u{1F98A}",f:"Grows a thick white winter coat."}]},
+"826":{name:"United Kingdom",cc:"gb",animals:[{t:"Hedgehog",e:"\u{1F994}",f:"Curls into a spiky ball when scared."},{t:"Red deer",e:"\u{1F98C}",f:"Britain's largest land animal."}]},
+"372":{name:"Ireland",cc:"ie",animals:[{t:"Red deer",e:"\u{1F98C}",f:"Ireland's largest wild land mammal."},{t:"Atlantic puffin",e:"\u{1F427}",f:"A colorful seabird with a big orange beak."}]},
+"250":{name:"France",cc:"fr",animals:[{t:"Roe deer",e:"\u{1F98C}",f:"A gentle little deer of French forests."},{t:"Red fox",e:"\u{1F98A}",f:"Lives almost everywhere in France."}]},
+"276":{name:"Germany",cc:"de",animals:[{t:"Red deer",e:"\u{1F98C}",f:"Roams Germany's big forests."},{t:"European badger",e:"\u{1F9A1}",f:"Digs burrows and comes out at night."}]},
+"380":{name:"Italy",cc:"it",animals:[{t:"Italian wolf",e:"\u{1F43A}",f:"Lives in Italy's mountains and forests."},{t:"Marsican brown bear",e:"\u{1F43B}",f:"A rare bear found only in central Italy."}]},
+"724":{name:"Spain",cc:"es",animals:[{t:"Iberian lynx",e:"\u{1F406}",f:"One of the rarest wild cats in the world."},{t:"Spanish ibex",e:"\u{1F410}",f:"A wild mountain goat with curved horns."}]},
+"620":{name:"Portugal",cc:"pt",animals:[{t:"Iberian wolf",e:"\u{1F43A}",f:"Roams the wild north of Portugal."},{t:"Bottlenose dolphin",e:"\u{1F42C}",f:"Swims off the Atlantic coast."}]},
+"528":{name:"Netherlands",cc:"nl",animals:[{t:"White stork",e:"\u{1F426}",f:"Famous for nesting on Dutch rooftops."},{t:"Harbor seal",e:"\u{1F9AD}",f:"Rests on the sandbanks of the Wadden Sea."}]},
+"56":{name:"Belgium",cc:"be",animals:[{t:"Red fox",e:"\u{1F98A}",f:"Lives in Belgium's forests and fields."},{t:"European hare",e:"\u{1F430}",f:"A fast runner of the countryside."}]},
+"756":{name:"Switzerland",cc:"ch",animals:[{t:"Alpine ibex",e:"\u{1F410}",f:"Climbs steep cliffs high in the Alps."},{t:"Alpine marmot",e:"\u{1F43F}",f:"Whistles a warning call in the mountains."}]},
+"40":{name:"Austria",cc:"at",animals:[{t:"Alpine ibex",e:"\u{1F410}",f:"A sure-footed climber of the Alps."},{t:"Golden eagle",e:"\u{1F985}",f:"Soars above Austria's mountains."}]},
+"578":{name:"Norway",cc:"no",animals:[{t:"Reindeer",e:"\u{1F98C}",f:"Roams Norway's snowy north in herds."},{t:"Arctic fox",e:"\u{1F98A}",f:"Grows a thick white winter coat."}]},
+"752":{name:"Sweden",cc:"se",animals:[{t:"Moose",e:"\u{1F98C}",f:"So common it's called the king of the forest."},{t:"Eurasian lynx",e:"\u{1F406}",f:"A quiet, tufted-eared wild cat."}]},
+"246":{name:"Finland",cc:"fi",animals:[{t:"Brown bear",e:"\u{1F43B}",f:"Finland's national animal."},{t:"Whooper swan",e:"\u{1F9A2}",f:"Finland's elegant national bird."}]},
+"208":{name:"Denmark",cc:"dk",animals:[{t:"Red deer",e:"\u{1F98C}",f:"Lives in Denmark's woodlands."},{t:"Harbor porpoise",e:"\u{1F42C}",f:"A small whale in Danish waters."}]},
+"616":{name:"Poland",cc:"pl",animals:[{t:"European bison",e:"\u{1F9AC}",f:"Europe's largest land animal, saved in Poland."},{t:"Grey wolf",e:"\u{1F43A}",f:"Roams Poland's forests."}]},
+"300":{name:"Greece",cc:"gr",animals:[{t:"Mediterranean monk seal",e:"\u{1F9AD}",f:"One of the rarest seals in the world."},{t:"Loggerhead sea turtle",e:"\u{1F422}",f:"Nests on Greek beaches."}]},
+"352":{name:"Iceland",cc:"is",animals:[{t:"Atlantic puffin",e:"\u{1F427}",f:"Nests on Iceland's dramatic cliffs."},{t:"Arctic fox",e:"\u{1F98A}",f:"Iceland's only native land mammal."}]},
+"643":{name:"Russia",cc:"ru",animals:[{t:"Brown bear",e:"\u{1F43B}",f:"A national symbol of Russia."},{t:"Siberian tiger",e:"\u{1F42F}",f:"The biggest tiger in the world."}]},
+"804":{name:"Ukraine",cc:"ua",animals:[{t:"White stork",e:"\u{1F426}",f:"A beloved symbol of Ukraine."},{t:"European bison",e:"\u{1F9AC}",f:"Once nearly gone, now protected."}]},
+"112":{name:"Belarus",cc:"by",animals:[{t:"European bison",e:"\u{1F9AC}",f:"Roams Belarus's ancient forests."},{t:"Grey wolf",e:"\u{1F43A}",f:"Lives in the deep woodlands."}]},
+"498":{name:"Moldova",cc:"md",animals:[{t:"European ground squirrel",e:"\u{1F43F}",f:"Lives in Moldova's grassy plains."},{t:"Red deer",e:"\u{1F98C}",f:"Found in Moldova's forests."}]},
+"642":{name:"Romania",cc:"ro",animals:[{t:"Brown bear",e:"\u{1F43B}",f:"Romania has Europe's largest bear population."},{t:"Eurasian lynx",e:"\u{1F406}",f:"A rare wild cat of the Carpathians."}]},
+"100":{name:"Bulgaria",cc:"bg",animals:[{t:"Brown bear",e:"\u{1F43B}",f:"Lives in Bulgaria's mountain forests."},{t:"Balkan chamois",e:"\u{1F410}",f:"A goat-antelope that leaps across cliffs."}]},
+"688":{name:"Serbia",cc:"rs",animals:[{t:"Grey wolf",e:"\u{1F43A}",f:"Roams Serbia's forests."},{t:"White-tailed eagle",e:"\u{1F985}",f:"A huge eagle found near Serbian rivers."}]},
+"191":{name:"Croatia",cc:"hr",animals:[{t:"Griffon vulture",e:"\u{1F985}",f:"Nests on Croatia's coastal cliffs."},{t:"Brown bear",e:"\u{1F43B}",f:"Lives in Croatia's forests."}]},
+"70":{name:"Bosnia and Herzegovina",cc:"ba",animals:[{t:"Brown bear",e:"\u{1F43B}",f:"Roams Bosnia's mountains."},{t:"Balkan lynx",e:"\u{1F406}",f:"One of the rarest cats in Europe."}]},
+"705":{name:"Slovenia",cc:"si",animals:[{t:"Brown bear",e:"\u{1F43B}",f:"Slovenia has one of Europe's densest bear populations."},{t:"Olm",e:"\u{1F98E}",f:"A pale cave salamander that can live 100 years."}]},
+"703":{name:"Slovakia",cc:"sk",animals:[{t:"Brown bear",e:"\u{1F43B}",f:"Lives in the Slovak mountains."},{t:"Eurasian lynx",e:"\u{1F406}",f:"A quiet forest hunter."}]},
+"203":{name:"Czechia",cc:"cz",animals:[{t:"Eurasian lynx",e:"\u{1F406}",f:"Found in Czech forests."},{t:"European otter",e:"\u{1F9A6}",f:"Swims in the country's rivers."}]},
+"348":{name:"Hungary",cc:"hu",animals:[{t:"Great bustard",e:"\u{1F426}",f:"One of the heaviest flying birds, found in Hungary."},{t:"Red deer",e:"\u{1F98C}",f:"Roams Hungary's woodlands."}]},
+"8":{name:"Albania",cc:"al",animals:[{t:"Balkan lynx",e:"\u{1F406}",f:"A very rare wild cat of Albania's mountains."},{t:"Dalmatian pelican",e:"\u{1F9A2}",f:"One of the biggest flying birds in the world."}]},
+"807":{name:"North Macedonia",cc:"mk",animals:[{t:"Balkan lynx",e:"\u{1F406}",f:"Extremely rare, found in these mountains."},{t:"Brown bear",e:"\u{1F43B}",f:"Lives in the forested hills."}]},
+"499":{name:"Montenegro",cc:"me",animals:[{t:"Balkan lynx",e:"\u{1F406}",f:"Roams Montenegro's remote mountains."},{t:"Griffon vulture",e:"\u{1F985}",f:"Soars above the canyons."}]},
+"196":{name:"Cyprus",cc:"cy",animals:[{t:"Cyprus mouflon",e:"\u{1F410}",f:"A wild sheep found only on Cyprus."},{t:"Loggerhead sea turtle",e:"\u{1F422}",f:"Nests on Cyprus's beaches."}]},
+"470":{name:"Malta",cc:"mt",animals:[{t:"Loggerhead sea turtle",e:"\u{1F422}",f:"Nests on Malta's sandy shores."},{t:"Peregrine falcon",e:"\u{1F985}",f:"The fastest animal in the world."}]},
+"442":{name:"Luxembourg",cc:"lu",animals:[{t:"Red deer",e:"\u{1F98C}",f:"Lives in Luxembourg's forests."},{t:"European badger",e:"\u{1F9A1}",f:"Digs burrows across the countryside."}]},
+"233":{name:"Estonia",cc:"ee",animals:[{t:"Eurasian lynx",e:"\u{1F406}",f:"A quiet hunter of Estonia's forests."},{t:"Brown bear",e:"\u{1F43B}",f:"Roams Estonia's woodlands."}]},
+"428":{name:"Latvia",cc:"lv",animals:[{t:"Eurasian lynx",e:"\u{1F406}",f:"Prowls Latvia's forests."},{t:"White stork",e:"\u{1F426}",f:"A common sight nesting on rooftops."}]},
+"440":{name:"Lithuania",cc:"lt",animals:[{t:"European bison",e:"\u{1F9AC}",f:"Reintroduced to Lithuania's forests."},{t:"White stork",e:"\u{1F426}",f:"Lithuania has one of Europe's biggest stork populations."}]},
+"20":{name:"Andorra",cc:"ad",animals:[{t:"Pyrenean chamois",e:"\u{1F410}",f:"Leaps across the steep Pyrenees."},{t:"Golden eagle",e:"\u{1F985}",f:"Soars above the mountain valleys."}]},
+"792":{name:"Turkey",cc:"tr",animals:[{t:"Van cat",e:"\u{1F431}",f:"A Turkish cat, often with one blue and one green eye."},{t:"Griffon vulture",e:"\u{1F985}",f:"Soars over Turkey's mountains."}]},
+"268":{name:"Georgia",cc:"ge",animals:[{t:"Caucasian leopard",e:"\u{1F406}",f:"One of the rarest big cats, found in the Caucasus."},{t:"East Caucasian tur",e:"\u{1F410}",f:"A wild goat that climbs steep cliffs."}]},
+"51":{name:"Armenia",cc:"am",animals:[{t:"Caucasian leopard",e:"\u{1F406}",f:"A rare mountain cat of the Caucasus."},{t:"Armenian mouflon",e:"\u{1F410}",f:"A wild sheep with curling horns."}]},
+"31":{name:"Azerbaijan",cc:"az",animals:[{t:"Caucasian leopard",e:"\u{1F406}",f:"Roams Azerbaijan's mountains."},{t:"Goitered gazelle",e:"\u{1F98C}",f:"A fast gazelle of the dry plains."}]},
+"818":{name:"Egypt",cc:"eg",animals:[{t:"Dromedary",e:"\u{1F42B}",f:"Crosses the desert without water for days."},{t:"Nile crocodile",e:"\u{1F40A}",f:"Lives along the great Nile River."}]},
+"504":{name:"Morocco",cc:"ma",animals:[{t:"Barbary macaque",e:"\u{1F412}",f:"A tailless monkey of the Atlas Mountains."},{t:"Fennec fox",e:"\u{1F98A}",f:"A tiny fox with huge ears, made for the desert."}]},
+"12":{name:"Algeria",cc:"dz",animals:[{t:"Fennec fox",e:"\u{1F98A}",f:"Algeria's national animal, with giant ears."},{t:"Barbary sheep",e:"\u{1F411}",f:"Climbs rocky desert cliffs."}]},
+"788":{name:"Tunisia",cc:"tn",animals:[{t:"Fennec fox",e:"\u{1F98A}",f:"Lives in Tunisia's Sahara."},{t:"Dorcas gazelle",e:"\u{1F98C}",f:"A small gazelle built for the desert."}]},
+"434":{name:"Libya",cc:"ly",animals:[{t:"Fennec fox",e:"\u{1F98A}",f:"Thrives in Libya's desert dunes."},{t:"Dorcas gazelle",e:"\u{1F98C}",f:"Runs swiftly across the sands."}]},
+"566":{name:"Nigeria",cc:"ng",animals:[{t:"African forest elephant",e:"\u{1F418}",f:"Lives in Nigeria's rainforests."},{t:"West African lion",e:"\u{1F981}",f:"A rare lion of West Africa."}]},
+"404":{name:"Kenya",cc:"ke",animals:[{t:"Lion",e:"\u{1F981}",f:"The king of the savanna, living in prides."},{t:"Giraffe",e:"\u{1F992}",f:"The tallest animal on Earth."}]},
+"834":{name:"Tanzania",cc:"tz",animals:[{t:"African bush elephant",e:"\u{1F418}",f:"Roams the Serengeti in family herds."},{t:"Wildebeest",e:"\u{1F403}",f:"Famous for its huge yearly migration."}]},
+"231":{name:"Ethiopia",cc:"et",animals:[{t:"Ethiopian wolf",e:"\u{1F43A}",f:"One of the rarest canids in the world."},{t:"Gelada",e:"\u{1F412}",f:"A monkey living high in Ethiopia's mountains."}]},
+"710":{name:"South Africa",cc:"za",animals:[{t:"Plains zebra",e:"\u{1F993}",f:"Every zebra has its own unique stripe pattern."},{t:"Cheetah",e:"\u{1F406}",f:"The fastest land animal on Earth."}]},
+"450":{name:"Madagascar",cc:"mg",animals:[{t:"Ring-tailed lemur",e:"\u{1F412}",f:"Found only on Madagascar, with a striped tail."},{t:"Panther chameleon",e:"\u{1F98E}",f:"Changes color and moves its eyes separately."}]},
+"288":{name:"Ghana",cc:"gh",animals:[{t:"African forest elephant",e:"\u{1F418}",f:"Lives in Ghana's rainforest reserves."},{t:"West African lion",e:"\u{1F981}",f:"A rare lion of the savanna."}]},
+"24":{name:"Angola",cc:"ao",animals:[{t:"African bush elephant",e:"\u{1F418}",f:"Roams Angola's plains."},{t:"Giant sable antelope",e:"\u{1F998}",f:"A rare antelope found only in Angola."}]},
+"72":{name:"Botswana",cc:"bw",animals:[{t:"African bush elephant",e:"\u{1F418}",f:"Botswana has more elephants than any other country."},{t:"Plains zebra",e:"\u{1F993}",f:"Roams the Okavango Delta in herds."}]},
+"716":{name:"Zimbabwe",cc:"zw",animals:[{t:"African bush elephant",e:"\u{1F418}",f:"Roams Zimbabwe's national parks."},{t:"Black rhinoceros",e:"\u{1F98F}",f:"A rare, powerful rhino with a pointed lip."}]},
+"894":{name:"Zambia",cc:"zm",animals:[{t:"African bush elephant",e:"\u{1F418}",f:"Wanders Zambia's wide valleys."},{t:"Black lechwe",e:"\u{1F98C}",f:"An antelope found only near Zambia's swamps."}]},
+"508":{name:"Mozambique",cc:"mz",animals:[{t:"African bush elephant",e:"\u{1F418}",f:"Roams Mozambique's reserves."},{t:"Nile crocodile",e:"\u{1F40A}",f:"Lives in Mozambique's rivers and lakes."}]},
+"454":{name:"Malawi",cc:"mw",animals:[{t:"African bush elephant",e:"\u{1F418}",f:"Lives around Lake Malawi's reserves."},{t:"Nyala",e:"\u{1F98C}",f:"A striped antelope with spiral horns."}]},
+"516":{name:"Namibia",cc:"na",animals:[{t:"Cheetah",e:"\u{1F406}",f:"Namibia has the world's largest cheetah population."},{t:"Gemsbok",e:"\u{1F98C}",f:"An antelope with long straight horns."}]},
+"426":{name:"Lesotho",cc:"ls",animals:[{t:"Bearded vulture",e:"\u{1F985}",f:"Soars over Lesotho's high mountains."},{t:"Grey rhebok",e:"\u{1F98C}",f:"A shy antelope of the highlands."}]},
+"748":{name:"Eswatini",cc:"sz",animals:[{t:"African elephant",e:"\u{1F418}",f:"Lives in Eswatini's game reserves."},{t:"White rhinoceros",e:"\u{1F98F}",f:"One of the largest land mammals."}]},
+"800":{name:"Uganda",cc:"ug",animals:[{t:"Mountain gorilla",e:"\u{1F98D}",f:"Lives in Uganda's misty mountain forests."},{t:"African bush elephant",e:"\u{1F418}",f:"Roams Uganda's savanna parks."}]},
+"646":{name:"Rwanda",cc:"rw",animals:[{t:"Mountain gorilla",e:"\u{1F98D}",f:"Rwanda protects some of the last mountain gorillas."},{t:"Golden monkey",e:"\u{1F412}",f:"A bright golden monkey of the bamboo forest."}]},
+"108":{name:"Burundi",cc:"bi",animals:[{t:"Chimpanzee",e:"\u{1F412}",f:"Lives in Burundi's forests."},{t:"African fish eagle",e:"\u{1F985}",f:"Hunts fish over Lake Tanganyika."}]},
+"180":{name:"DR Congo",cc:"cd",animals:[{t:"Okapi",e:"\u{1F993}",f:"Looks like a mix of a zebra and a giraffe."},{t:"Mountain gorilla",e:"\u{1F98D}",f:"Lives in Congo's misty mountains."}]},
+"178":{name:"Republic of the Congo",cc:"cg",animals:[{t:"Western lowland gorilla",e:"\u{1F98D}",f:"Lives deep in the Congo rainforest."},{t:"African forest elephant",e:"\u{1F418}",f:"A smaller elephant that lives in dense jungle."}]},
+"120":{name:"Cameroon",cc:"cm",animals:[{t:"Western lowland gorilla",e:"\u{1F98D}",f:"Found in Cameroon's rainforests."},{t:"African forest elephant",e:"\u{1F418}",f:"Roams Cameroon's dense jungle."}]},
+"266":{name:"Gabon",cc:"ga",animals:[{t:"Western lowland gorilla",e:"\u{1F98D}",f:"Gabon protects huge areas of rainforest for gorillas."},{t:"African forest elephant",e:"\u{1F418}",f:"Wanders Gabon's jungle trails."}]},
+"226":{name:"Equatorial Guinea",cc:"gq",animals:[{t:"Western lowland gorilla",e:"\u{1F98D}",f:"Lives in the coastal rainforest."},{t:"Chimpanzee",e:"\u{1F412}",f:"Swings through the forest canopy."}]},
+"140":{name:"Central African Republic",cc:"cf",animals:[{t:"Western lowland gorilla",e:"\u{1F98D}",f:"Lives in the southern rainforest."},{t:"African forest elephant",e:"\u{1F418}",f:"Roams the dense woodland."}]},
+"148":{name:"Chad",cc:"td",animals:[{t:"Addax",e:"\u{1F998}",f:"A pale antelope built for the Sahara."},{t:"African wild dog",e:"\u{1F415}",f:"Hunts in tight-knit packs."}]},
+"562":{name:"Niger",cc:"ne",animals:[{t:"Addax",e:"\u{1F998}",f:"One of the rarest desert antelopes."},{t:"West African giraffe",e:"\u{1F992}",f:"A pale giraffe found only in Niger."}]},
+"466":{name:"Mali",cc:"ml",animals:[{t:"African wild dog",e:"\u{1F415}",f:"Hunts across Mali's savanna."},{t:"Addax",e:"\u{1F998}",f:"Roams Mali's Saharan dunes."}]},
+"686":{name:"Senegal",cc:"sn",animals:[{t:"Lion",e:"\u{1F981}",f:"Roams Senegal's national parks."},{t:"West African manatee",e:"\u{1F9AD}",f:"Swims in Senegal's coastal rivers."}]},
+"384":{name:"Ivory Coast",cc:"ci",animals:[{t:"Pygmy hippopotamus",e:"\u{1F99B}",f:"A small, shy relative of the hippo."},{t:"Western chimpanzee",e:"\u{1F412}",f:"Lives in Ivory Coast's forests."}]},
+"324":{name:"Guinea",cc:"gn",animals:[{t:"Western chimpanzee",e:"\u{1F412}",f:"Found in Guinea's forests."},{t:"Pygmy hippopotamus",e:"\u{1F99B}",f:"Rare and shy, found in swampy forest."}]},
+"624":{name:"Guinea-Bissau",cc:"gw",animals:[{t:"African manatee",e:"\u{1F9AD}",f:"Swims in Guinea-Bissau's coastal waters."},{t:"Hippopotamus",e:"\u{1F99B}",f:"Wades in the country's rivers."}]},
+"430":{name:"Liberia",cc:"lr",animals:[{t:"Pygmy hippopotamus",e:"\u{1F99B}",f:"Liberia is a stronghold for this rare animal."},{t:"Western chimpanzee",e:"\u{1F412}",f:"Lives in Liberia's rainforest."}]},
+"694":{name:"Sierra Leone",cc:"sl",animals:[{t:"Pygmy hippopotamus",e:"\u{1F99B}",f:"Hides in Sierra Leone's swamps."},{t:"Western chimpanzee",e:"\u{1F412}",f:"Found in the country's forests."}]},
+"270":{name:"Gambia",cc:"gm",animals:[{t:"Chimpanzee",e:"\u{1F412}",f:"Lives along the Gambia River."},{t:"African fish eagle",e:"\u{1F985}",f:"Hunts fish over the river."}]},
+"204":{name:"Benin",cc:"bj",animals:[{t:"African bush elephant",e:"\u{1F418}",f:"Roams Benin's national parks."},{t:"Lion",e:"\u{1F981}",f:"Found in Benin's savanna reserves."}]},
+"854":{name:"Burkina Faso",cc:"bf",animals:[{t:"African elephant",e:"\u{1F418}",f:"Migrates across Burkina Faso's parks."},{t:"Roan antelope",e:"\u{1F98C}",f:"A large antelope with backward-curving horns."}]},
+"768":{name:"Togo",cc:"tg",animals:[{t:"African elephant",e:"\u{1F418}",f:"Lives in Togo's reserves."},{t:"Lion",e:"\u{1F981}",f:"Found in Togo's northern savanna."}]},
+"706":{name:"Somalia",cc:"so",animals:[{t:"Grevy's zebra",e:"\u{1F993}",f:"Has the narrowest stripes of any zebra."},{t:"Speke's gazelle",e:"\u{1F98C}",f:"A small gazelle found only in this region."}]},
+"262":{name:"Djibouti",cc:"dj",animals:[{t:"Grevy's zebra",e:"\u{1F993}",f:"Roams Djibouti's dry plains."},{t:"Hamadryas baboon",e:"\u{1F412}",f:"Lives in large troops on rocky hills."}]},
+"232":{name:"Eritrea",cc:"er",animals:[{t:"Somali wild ass",e:"\u{1F434}",f:"One of the rarest wild equines."},{t:"Nubian ibex",e:"\u{1F410}",f:"Climbs Eritrea's steep hills."}]},
+"729":{name:"Sudan",cc:"sd",animals:[{t:"Dorcas gazelle",e:"\u{1F98C}",f:"Runs across Sudan's dry plains."},{t:"Nubian ibex",e:"\u{1F410}",f:"Climbs rocky desert cliffs."}]},
+"728":{name:"South Sudan",cc:"ss",animals:[{t:"White-eared kob",e:"\u{1F98C}",f:"Migrates in huge herds each year."},{t:"African elephant",e:"\u{1F418}",f:"Roams South Sudan's wetlands."}]},
+"174":{name:"Comoros",cc:"km",animals:[{t:"Livingstone's fruit bat",e:"\u{1F987}",f:"A giant bat with a wingspan over a metre."},{t:"Mongoose lemur",e:"\u{1F412}",f:"A lemur found on Comoros and Madagascar."}]},
+"690":{name:"Seychelles",cc:"sc",animals:[{t:"Aldabra giant tortoise",e:"\u{1F422}",f:"One of the biggest tortoises in the world."},{t:"Seychelles black parrot",e:"\u{1F99C}",f:"Found only in the Seychelles."}]},
+"480":{name:"Mauritius",cc:"mu",animals:[{t:"Pink pigeon",e:"\u{1F426}",f:"Once nearly extinct, now recovering on Mauritius."},{t:"Mauritius kestrel",e:"\u{1F985}",f:"Was once the world's rarest bird."}]},
+"478":{name:"Mauritania",cc:"mr",animals:[{t:"Dorcas gazelle",e:"\u{1F98C}",f:"Built for Mauritania's desert heat."},{t:"Monk seal",e:"\u{1F9AD}",f:"A rare seal along the Atlantic coast."}]},
+"156":{name:"China",cc:"cn",animals:[{t:"Giant panda",e:"\u{1F43C}",f:"Munches on bamboo almost all day."},{t:"Golden snub-nosed monkey",e:"\u{1F412}",f:"Has a bright blue face and golden fur."}]},
+"356":{name:"India",cc:"in",animals:[{t:"Bengal tiger",e:"\u{1F42F}",f:"India's national animal, with bold stripes."},{t:"Indian peafowl",e:"\u{1F99A}",f:"The male shows off a giant colorful tail."}]},
+"392":{name:"Japan",cc:"jp",animals:[{t:"Japanese macaque",e:"\u{1F412}",f:"The 'snow monkey' that relaxes in hot springs."},{t:"Red-crowned crane",e:"\u{1F9A2}",f:"A symbol of luck and long life."}]},
+"410":{name:"South Korea",cc:"kr",animals:[{t:"Korean tiger",e:"\u{1F42F}",f:"A symbol of Korea, rare in the wild today."},{t:"Red-crowned crane",e:"\u{1F9A2}",f:"A graceful bird admired across Korea."}]},
+"408":{name:"North Korea",cc:"kp",animals:[{t:"Amur goral",e:"\u{1F410}",f:"A goat-like animal on rocky mountains."},{t:"Red-crowned crane",e:"\u{1F9A2}",f:"Winters in North Korea's wetlands."}]},
+"764":{name:"Thailand",cc:"th",animals:[{t:"Asian elephant",e:"\u{1F418}",f:"A beloved national symbol of Thailand."},{t:"Indochinese tiger",e:"\u{1F42F}",f:"Prowls Thailand's dense jungles."}]},
+"704":{name:"Vietnam",cc:"vn",animals:[{t:"Asian elephant",e:"\u{1F418}",f:"Lives in Vietnam's forests."},{t:"Red-shanked douc",e:"\u{1F412}",f:"One of the most colorful monkeys in the world."}]},
+"360":{name:"Indonesia",cc:"id",animals:[{t:"Sumatran tiger",e:"\u{1F42F}",f:"Found only on the island of Sumatra."},{t:"Komodo dragon",e:"\u{1F98E}",f:"The biggest lizard in the world."}]},
+"608":{name:"Philippines",cc:"ph",animals:[{t:"Philippine eagle",e:"\u{1F985}",f:"One of the biggest, rarest eagles on Earth."},{t:"Philippine tarsier",e:"\u{1F412}",f:"A tiny primate with huge round eyes."}]},
+"458":{name:"Malaysia",cc:"my",animals:[{t:"Malayan tiger",e:"\u{1F42F}",f:"Malaysia's national animal."},{t:"Bornean orangutan",e:"\u{1F98D}",f:"A red-haired ape swinging through the rainforest."}]},
+"96":{name:"Brunei",cc:"bn",animals:[{t:"Proboscis monkey",e:"\u{1F412}",f:"Known for its big, floppy nose."},{t:"Bornean orangutan",e:"\u{1F98D}",f:"Lives in Brunei's rainforest."}]},
+"702":{name:"Singapore",cc:"sg",animals:[{t:"Sunda pangolin",e:"\u{1F994}",f:"A scaly mammal that curls into a ball."},{t:"Oriental pied hornbill",e:"\u{1F99C}",f:"A big-beaked bird returning to Singapore's parks."}]},
+"496":{name:"Mongolia",cc:"mn",animals:[{t:"Przewalski's horse",e:"\u{1F40E}",f:"The last truly wild horse species."},{t:"Snow leopard",e:"\u{1F406}",f:"A rare cat of Mongolia's mountains."}]},
+"586":{name:"Pakistan",cc:"pk",animals:[{t:"Markhor",e:"\u{1F410}",f:"Pakistan's national animal, with spiral horns."},{t:"Snow leopard",e:"\u{1F406}",f:"Roams Pakistan's high mountains."}]},
+"50":{name:"Bangladesh",cc:"bd",animals:[{t:"Bengal tiger",e:"\u{1F42F}",f:"Prowls the Sundarbans mangrove forest."},{t:"Ganges river dolphin",e:"\u{1F42C}",f:"A dolphin that swims in murky river water."}]},
+"144":{name:"Sri Lanka",cc:"lk",animals:[{t:"Sri Lankan elephant",e:"\u{1F418}",f:"One of the largest Asian elephant subspecies."},{t:"Leopard",e:"\u{1F406}",f:"Sri Lanka's top predator."}]},
+"524":{name:"Nepal",cc:"np",animals:[{t:"Bengal tiger",e:"\u{1F42F}",f:"Prowls Nepal's lowland jungles."},{t:"Red panda",e:"\u{1F43C}",f:"A fluffy, tree-climbing animal of the Himalayas."}]},
+"64":{name:"Bhutan",cc:"bt",animals:[{t:"Takin",e:"\u{1F410}",f:"Bhutan's odd-looking national animal."},{t:"Black-necked crane",e:"\u{1F9A2}",f:"Winters in Bhutan's high valleys."}]},
+"104":{name:"Myanmar",cc:"mm",animals:[{t:"Asian elephant",e:"\u{1F418}",f:"Works and lives across Myanmar."},{t:"Irrawaddy dolphin",e:"\u{1F42C}",f:"Swims in Myanmar's rivers."}]},
+"116":{name:"Cambodia",cc:"kh",animals:[{t:"Asian elephant",e:"\u{1F418}",f:"Roams Cambodia's forests."},{t:"Irrawaddy dolphin",e:"\u{1F42C}",f:"Lives in the Mekong River."}]},
+"418":{name:"Laos",cc:"la",animals:[{t:"Asian elephant",e:"\u{1F418}",f:"A national symbol, once called Land of a Million Elephants."},{t:"Saola",e:"\u{1F998}",f:"So rare it's called the Asian unicorn."}]},
+"626":{name:"Timor-Leste",cc:"tl",animals:[{t:"Timor deer",e:"\u{1F98C}",f:"Found across Timor-Leste's hills."},{t:"Saltwater crocodile",e:"\u{1F40A}",f:"The largest living reptile."}]},
+"398":{name:"Kazakhstan",cc:"kz",animals:[{t:"Snow leopard",e:"\u{1F406}",f:"Lives in Kazakhstan's mountains."},{t:"Saiga antelope",e:"\u{1F98C}",f:"Has a strange, bulging nose."}]},
+"860":{name:"Uzbekistan",cc:"uz",animals:[{t:"Snow leopard",e:"\u{1F406}",f:"Roams Uzbekistan's mountains."},{t:"Bukhara deer",e:"\u{1F98C}",f:"A rare deer of the river forests."}]},
+"795":{name:"Turkmenistan",cc:"tm",animals:[{t:"Turkmen kulan",e:"\u{1F434}",f:"A wild ass of the desert plains."},{t:"Goitered gazelle",e:"\u{1F98C}",f:"Fast and built for dry land."}]},
+"762":{name:"Tajikistan",cc:"tj",animals:[{t:"Marco Polo sheep",e:"\u{1F411}",f:"Famous for its huge curling horns."},{t:"Snow leopard",e:"\u{1F406}",f:"Hunts in Tajikistan's high mountains."}]},
+"417":{name:"Kyrgyzstan",cc:"kg",animals:[{t:"Snow leopard",e:"\u{1F406}",f:"Kyrgyzstan's mountains are prime snow leopard country."},{t:"Marco Polo sheep",e:"\u{1F411}",f:"Roams the high Pamir mountains."}]},
+"4":{name:"Afghanistan",cc:"af",animals:[{t:"Snow leopard",e:"\u{1F406}",f:"Lives in Afghanistan's remote mountains."},{t:"Marco Polo sheep",e:"\u{1F411}",f:"Found in the high Pamirs."}]},
+"682":{name:"Saudi Arabia",cc:"sa",animals:[{t:"Arabian oryx",e:"\u{1F98C}",f:"A desert antelope with long straight horns."},{t:"Arabian leopard",e:"\u{1F406}",f:"One of the rarest big cats in the world."}]},
+"784":{name:"United Arab Emirates",cc:"ae",animals:[{t:"Arabian oryx",e:"\u{1F98C}",f:"The UAE's national animal."},{t:"Arabian leopard",e:"\u{1F406}",f:"An elusive cat of the mountains."}]},
+"634":{name:"Qatar",cc:"qa",animals:[{t:"Arabian oryx",e:"\u{1F98C}",f:"Roams Qatar's desert reserves."},{t:"Houbara bustard",e:"\u{1F426}",f:"A ground bird known for its striking display."}]},
+"414":{name:"Kuwait",cc:"kw",animals:[{t:"Arabian oryx",e:"\u{1F98C}",f:"Reintroduced to Kuwait's deserts."},{t:"Houbara bustard",e:"\u{1F426}",f:"Wanders Kuwait's open plains."}]},
+"48":{name:"Bahrain",cc:"bh",animals:[{t:"Arabian oryx",e:"\u{1F98C}",f:"Kept in Bahrain's wildlife reserves."},{t:"Hoopoe",e:"\u{1F426}",f:"A colorful bird with a fancy crest."}]},
+"512":{name:"Oman",cc:"om",animals:[{t:"Arabian oryx",e:"\u{1F98C}",f:"Oman helped bring this animal back from extinction."},{t:"Arabian leopard",e:"\u{1F406}",f:"Prowls Oman's rocky mountains."}]},
+"887":{name:"Yemen",cc:"ye",animals:[{t:"Arabian leopard",e:"\u{1F406}",f:"One of the last strongholds for this rare cat."},{t:"Nubian ibex",e:"\u{1F410}",f:"Climbs Yemen's steep highlands."}]},
+"400":{name:"Jordan",cc:"jo",animals:[{t:"Arabian oryx",e:"\u{1F98C}",f:"Roams Jordan's desert reserves."},{t:"Nubian ibex",e:"\u{1F410}",f:"Climbs the cliffs near Petra."}]},
+"422":{name:"Lebanon",cc:"lb",animals:[{t:"Grey wolf",e:"\u{1F43A}",f:"Lives in Lebanon's mountains."},{t:"Golden eagle",e:"\u{1F985}",f:"Soars over the cedar forests."}]},
+"760":{name:"Syria",cc:"sy",animals:[{t:"Syrian brown bear",e:"\u{1F43B}",f:"A pale mountain bear, now very rare."},{t:"Griffon vulture",e:"\u{1F985}",f:"Circles high above the hills."}]},
+"368":{name:"Iraq",cc:"iq",animals:[{t:"Goitered gazelle",e:"\u{1F98C}",f:"A fast gazelle of the desert plains."},{t:"Basra reed warbler",e:"\u{1F426}",f:"A small bird of Iraq's marshes."}]},
+"364":{name:"Iran",cc:"ir",animals:[{t:"Asiatic cheetah",e:"\u{1F406}",f:"One of the rarest cats on Earth, found only in Iran."},{t:"Persian leopard",e:"\u{1F406}",f:"The largest leopard subspecies."}]},
+"376":{name:"Israel",cc:"il",animals:[{t:"Nubian ibex",e:"\u{1F410}",f:"Climbs the cliffs of the Negev desert."},{t:"Hoopoe",e:"\u{1F426}",f:"Israel's national bird, with a fancy crest."}]},
+"36":{name:"Australia",cc:"au",animals:[{t:"Red kangaroo",e:"\u{1F998}",f:"Hops on strong back legs, carries babies in a pouch."},{t:"Koala",e:"\u{1F428}",f:"Sleeps up to 20 hours a day in eucalyptus trees."}]},
+"554":{name:"New Zealand",cc:"nz",animals:[{t:"Kiwi",e:"\u{1F95D}",f:"Can't fly, but has an amazing sense of smell."},{t:"Hector's dolphin",e:"\u{1F42C}",f:"One of the smallest, rarest dolphins in the world."}]},
+"598":{name:"Papua New Guinea",cc:"pg",animals:[{t:"Bird-of-paradise",e:"\u{1F99A}",f:"Famous for its wild, colorful feathers."},{t:"Tree kangaroo",e:"\u{1F998}",f:"A kangaroo that lives up in the trees."}]},
+"242":{name:"Fiji",cc:"fj",animals:[{t:"Fiji crested iguana",e:"\u{1F98E}",f:"A bright green lizard found only in Fiji."},{t:"Hawksbill sea turtle",e:"\u{1F422}",f:"Swims in Fiji's coral reefs."}]},
+"90":{name:"Solomon Islands",cc:"sb",animals:[{t:"Coconut crab",e:"\u{1F980}",f:"The biggest land crab in the world."},{t:"Flying fox",e:"\u{1F987}",f:"A large fruit bat with a fox-like face."}]},
+"548":{name:"Vanuatu",cc:"vu",animals:[{t:"Flying fox",e:"\u{1F987}",f:"Glides between Vanuatu's islands at night."},{t:"Dugong",e:"\u{1F9AD}",f:"A gentle sea mammal that grazes on seagrass."}]},
+"882":{name:"Samoa",cc:"ws",animals:[{t:"Flying fox",e:"\u{1F987}",f:"An important seed-spreader for Samoa's forests."},{t:"Manumea",e:"\u{1F426}",f:"Samoa's rare national bird."}]},
+"776":{name:"Tonga",cc:"to",animals:[{t:"Humpback whale",e:"\u{1F40B}",f:"Comes to Tonga's warm waters to give birth."},{t:"Flying fox",e:"\u{1F987}",f:"Common across Tonga's islands."}]},
+"296":{name:"Kiribati",cc:"ki",animals:[{t:"Green sea turtle",e:"\u{1F422}",f:"Swims in Kiribati's lagoons."},{t:"Great frigatebird",e:"\u{1F426}",f:"Puffs up a huge red throat pouch."}]},
+"583":{name:"Micronesia",cc:"fm",animals:[{t:"Coconut crab",e:"\u{1F980}",f:"Climbs trees to crack open coconuts."},{t:"Fruit bat",e:"\u{1F987}",f:"Flies between the islands at dusk."}]},
+"585":{name:"Palau",cc:"pw",animals:[{t:"Dugong",e:"\u{1F9AD}",f:"Grazes peacefully in Palau's lagoons."},{t:"Saltwater crocodile",e:"\u{1F40A}",f:"Lives in Palau's mangroves."}]},
+"584":{name:"Marshall Islands",cc:"mh",animals:[{t:"Green sea turtle",e:"\u{1F422}",f:"Nests on the Marshall Islands' beaches."},{t:"Reef shark",e:"\u{1F988}",f:"Patrols the coral reefs."}]},
+"798":{name:"Tuvalu",cc:"tv",animals:[{t:"Green sea turtle",e:"\u{1F422}",f:"Swims around Tuvalu's lagoons."},{t:"Coconut crab",e:"\u{1F980}",f:"A giant crab found on the islands."}]},
+"520":{name:"Nauru",cc:"nr",animals:[{t:"Great frigatebird",e:"\u{1F426}",f:"Soars above Nauru's coast."},{t:"Brown noddy",e:"\u{1F426}",f:"A seabird nesting on the cliffs."}]}
+};
+
+const REGION_FALLBACK = {
+"Africa":[{t:"African bush elephant",e:"\u{1F418}",f:"The biggest land animal."},{t:"Lion",e:"\u{1F981}",f:"Lives in family groups called prides."}],
+"Americas":[{t:"Jaguar",e:"\u{1F406}",f:"The biggest wild cat in the Americas."},{t:"Scarlet macaw",e:"\u{1F99C}",f:"A colorful parrot of the rainforest."}],
+"Asia":[{t:"Asian elephant",e:"\u{1F418}",f:"Smaller ears than its African cousin."},{t:"Snow leopard",e:"\u{1F406}",f:"Lives high in Asia's mountains."}],
+"Europe":[{t:"Red fox",e:"\u{1F98A}",f:"Found almost everywhere across Europe."},{t:"Red deer",e:"\u{1F98C}",f:"Roams Europe's forests."}],
+"Oceania":[{t:"Kangaroo",e:"\u{1F998}",f:"Hops around on strong back legs."},{t:"Green sea turtle",e:"\u{1F422}",f:"Swims through warm Pacific waters."}],
+"Antarctic":[{t:"Emperor penguin",e:"\u{1F427}",f:"The tallest penguin, surviving Antarctica's cold."},{t:"Weddell seal",e:"\u{1F9AD}",f:"Dives deep under the Antarctic ice."}]
+};
+
+/* ---------- US states, keyed by FIPS numeric code (no leading zero) ---------- */
+const STATE_DATA = {
+"1":{name:"Alabama",animals:[{t:"American alligator",e:"\u{1F40A}",f:"Lurks in Alabama's rivers and swamps."},{t:"Northern cardinal",e:"\u{1F426}",f:"Alabama's bright red state bird."}]},
+"2":{name:"Alaska",animals:[{t:"Grizzly bear",e:"\u{1F43B}",f:"A powerful bear that fishes for salmon."},{t:"Bald eagle",e:"\u{1F985}",f:"America's symbol, with a bright white head."}]},
+"4":{name:"Arizona",animals:[{t:"Western diamondback rattlesnake",e:"\u{1F40D}",f:"Shakes its tail to make a warning sound."},{t:"Elf owl",e:"\u{1F989}",f:"One of the smallest owls, nesting in cactus holes."}]},
+"5":{name:"Arkansas",animals:[{t:"American black bear",e:"\u{1F43B}",f:"Arkansas is nicknamed the Bear State."},{t:"Northern mockingbird",e:"\u{1F426}",f:"Can imitate the songs of other birds."}]},
+"6":{name:"California",animals:[{t:"California grizzly bear",e:"\u{1F43B}",f:"Featured on the state flag."},{t:"California sea lion",e:"\u{1F9AD}",f:"Barks and lounges on the piers."}]},
+"8":{name:"Colorado",animals:[{t:"Rocky Mountain bighorn sheep",e:"\u{1F410}",f:"Leaps across steep Colorado cliffs."},{t:"American bison",e:"\u{1F9AC}",f:"Once roamed Colorado's plains in huge herds."}]},
+"9":{name:"Connecticut",animals:[{t:"American robin",e:"\u{1F426}",f:"Connecticut's cheerful state bird."},{t:"Sperm whale",e:"\u{1F40B}",f:"Connecticut's official state animal."}]},
+"10":{name:"Delaware",animals:[{t:"Red fox",e:"\u{1F98A}",f:"Common across Delaware's countryside."},{t:"Horseshoe crab",e:"\u{1F980}",f:"An ancient creature that gathers on Delaware's beaches."}]},
+"11":{name:"Washington DC",animals:[{t:"Wood thrush",e:"\u{1F426}",f:"DC's official bird, with a flutey song."},{t:"Raccoon",e:"\u{1F99D}",f:"Often seen at night in the city's parks."}]},
+"12":{name:"Florida",animals:[{t:"American alligator",e:"\u{1F40A}",f:"Lives in Florida's swamps and rivers."},{t:"West Indian manatee",e:"\u{1F9AD}",f:"A gentle, slow-moving sea cow."}]},
+"13":{name:"Georgia",cc:"ge",animals:[{t:"North American river otter",e:"\u{1F9A6}",f:"Plays in Georgia's rivers and marshes."},{t:"North Atlantic right whale",e:"\u{1F40B}",f:"Comes to Georgia's coast to give birth."}]},
+"15":{name:"Hawaii",animals:[{t:"Hawaiian monk seal",e:"\u{1F9AD}",f:"Found only in Hawaii and very rare."},{t:"Humpback whale",e:"\u{1F40B}",f:"Visits Hawaii's warm waters every winter."}]},
+"16":{name:"Idaho",animals:[{t:"Rocky Mountain elk",e:"\u{1F98C}",f:"Bugles loudly across Idaho's mountains."},{t:"Peregrine falcon",e:"\u{1F985}",f:"The fastest animal in the world."}]},
+"17":{name:"Illinois",animals:[{t:"White-tailed deer",e:"\u{1F98C}",f:"Common across Illinois's woods and fields."},{t:"Northern cardinal",e:"\u{1F426}",f:"Illinois's bright red state bird."}]},
+"18":{name:"Indiana",animals:[{t:"Northern cardinal",e:"\u{1F426}",f:"Indiana's official state bird."},{t:"Indiana bat",e:"\u{1F987}",f:"A tiny, endangered bat named after the state."}]},
+"19":{name:"Iowa",animals:[{t:"American goldfinch",e:"\u{1F426}",f:"Iowa's cheerful yellow state bird."},{t:"White-tailed deer",e:"\u{1F98C}",f:"Roams Iowa's fields and forests."}]},
+"20":{name:"Kansas",animals:[{t:"American bison",e:"\u{1F9AC}",f:"Kansas's official state animal."},{t:"Western meadowlark",e:"\u{1F426}",f:"Sings across the Kansas prairie."}]},
+"21":{name:"Kentucky",animals:[{t:"Gray squirrel",e:"\u{1F43F}",f:"Kentucky's state wild animal."},{t:"Northern cardinal",e:"\u{1F426}",f:"Kentucky's bright red state bird."}]},
+"22":{name:"Louisiana",animals:[{t:"American alligator",e:"\u{1F40A}",f:"Lives in the swamps and bayous."},{t:"Brown pelican",e:"\u{1F426}",f:"Louisiana's state bird."}]},
+"23":{name:"Maine",animals:[{t:"Moose",e:"\u{1F98C}",f:"Maine has more moose than any other US state outside Alaska."},{t:"Black-capped chickadee",e:"\u{1F426}",f:"Maine's friendly little state bird."}]},
+"24":{name:"Maryland",animals:[{t:"Baltimore oriole",e:"\u{1F426}",f:"Maryland's colorful state bird."},{t:"Diamondback terrapin",e:"\u{1F422}",f:"Maryland's official state reptile."}]},
+"25":{name:"Massachusetts",animals:[{t:"North Atlantic right whale",e:"\u{1F40B}",f:"Massachusetts's official state marine mammal."},{t:"Wild turkey",e:"\u{1F983}",f:"Roams Massachusetts's woodlands."}]},
+"26":{name:"Michigan",animals:[{t:"White-tailed deer",e:"\u{1F98C}",f:"Common throughout Michigan's forests."},{t:"Common loon",e:"\u{1F426}",f:"Known for its haunting call on Michigan's lakes."}]},
+"27":{name:"Minnesota",animals:[{t:"Gray wolf",e:"\u{1F43A}",f:"Minnesota has the largest wolf population outside Alaska."},{t:"Common loon",e:"\u{1F426}",f:"Minnesota's official state bird."}]},
+"28":{name:"Mississippi",animals:[{t:"Wild turkey",e:"\u{1F983}",f:"Roams Mississippi's forests."},{t:"American black bear",e:"\u{1F43B}",f:"Once nearly gone, now returning to Mississippi."}]},
+"29":{name:"Missouri",animals:[{t:"American black bear",e:"\u{1F43B}",f:"Found in Missouri's Ozark forests."},{t:"Eastern bluebird",e:"\u{1F426}",f:"Missouri's cheerful state bird."}]},
+"30":{name:"Montana",animals:[{t:"Grizzly bear",e:"\u{1F43B}",f:"Roams Montana's wild mountains."},{t:"Western meadowlark",e:"\u{1F426}",f:"Montana's official state bird."}]},
+"31":{name:"Nebraska",animals:[{t:"White-tailed deer",e:"\u{1F98C}",f:"Common across Nebraska's plains."},{t:"Western meadowlark",e:"\u{1F426}",f:"Nebraska's official state bird."}]},
+"32":{name:"Nevada",animals:[{t:"Desert bighorn sheep",e:"\u{1F410}",f:"Climbs Nevada's rocky desert mountains."},{t:"Mountain bluebird",e:"\u{1F426}",f:"Nevada's sky-blue state bird."}]},
+"33":{name:"New Hampshire",animals:[{t:"White-tailed deer",e:"\u{1F98C}",f:"Common across New Hampshire's woods."},{t:"Purple finch",e:"\u{1F426}",f:"New Hampshire's official state bird."}]},
+"34":{name:"New Jersey",animals:[{t:"American goldfinch",e:"\u{1F426}",f:"New Jersey's cheerful state bird."},{t:"Horseshoe crab",e:"\u{1F980}",f:"Gathers on New Jersey's beaches each spring."}]},
+"35":{name:"New Mexico",animals:[{t:"American black bear",e:"\u{1F43B}",f:"New Mexico's official state animal."},{t:"Greater roadrunner",e:"\u{1F426}",f:"New Mexico's speedy state bird."}]},
+"36":{name:"New York",animals:[{t:"North American beaver",e:"\u{1F9AB}",f:"New York's state animal."},{t:"Wood duck",e:"\u{1F986}",f:"One of the most colorful ducks in North America."}]},
+"37":{name:"North Carolina",animals:[{t:"Gray squirrel",e:"\u{1F43F}",f:"North Carolina's official state mammal."},{t:"Northern cardinal",e:"\u{1F426}",f:"North Carolina's bright red state bird."}]},
+"38":{name:"North Dakota",animals:[{t:"American bison",e:"\u{1F9AC}",f:"Once roamed North Dakota's plains in huge herds."},{t:"Western meadowlark",e:"\u{1F426}",f:"North Dakota's official state bird."}]},
+"39":{name:"Ohio",animals:[{t:"White-tailed deer",e:"\u{1F98C}",f:"Common across Ohio's woodlands."},{t:"Northern cardinal",e:"\u{1F426}",f:"Ohio's bright red state bird."}]},
+"40":{name:"Oklahoma",animals:[{t:"American bison",e:"\u{1F9AC}",f:"Oklahoma's official state animal."},{t:"Scissor-tailed flycatcher",e:"\u{1F426}",f:"Oklahoma's elegant, long-tailed state bird."}]},
+"41":{name:"Oregon",animals:[{t:"American beaver",e:"\u{1F9AB}",f:"Oregon is nicknamed the Beaver State."},{t:"Western meadowlark",e:"\u{1F426}",f:"Oregon's official state bird."}]},
+"42":{name:"Pennsylvania",animals:[{t:"White-tailed deer",e:"\u{1F98C}",f:"Pennsylvania's official state animal."},{t:"Ruffed grouse",e:"\u{1F426}",f:"Known for its drumming sound in the forest."}]},
+"44":{name:"Rhode Island",animals:[{t:"Rhode Island Red",e:"\u{1F413}",f:"A famous chicken breed named after the state."},{t:"Harbor seal",e:"\u{1F9AD}",f:"Rests on rocks along Rhode Island's coast."}]},
+"45":{name:"South Carolina",animals:[{t:"White-tailed deer",e:"\u{1F98C}",f:"South Carolina's official state animal."},{t:"Carolina wren",e:"\u{1F426}",f:"South Carolina's cheerful state bird."}]},
+"46":{name:"South Dakota",animals:[{t:"Coyote",e:"\u{1F43A}",f:"South Dakota's official state animal."},{t:"Ring-necked pheasant",e:"\u{1F413}",f:"South Dakota's colorful state bird."}]},
+"47":{name:"Tennessee",animals:[{t:"Raccoon",e:"\u{1F99D}",f:"Tennessee's official state wild animal."},{t:"Northern mockingbird",e:"\u{1F426}",f:"Can imitate the songs of other birds."}]},
+"48":{name:"Texas",animals:[{t:"Nine-banded armadillo",e:"\u{1F994}",f:"Wears its own built-in armor shell."},{t:"Greater roadrunner",e:"\u{1F426}",f:"Runs super fast across the desert."}]},
+"49":{name:"Utah",animals:[{t:"Rocky Mountain elk",e:"\u{1F98C}",f:"Bugles across Utah's mountains."},{t:"California gull",e:"\u{1F426}",f:"Utah's official state bird."}]},
+"50":{name:"Vermont",animals:[{t:"Morgan horse",e:"\u{1F40E}",f:"Vermont's official state animal."},{t:"Hermit thrush",e:"\u{1F426}",f:"Known for its beautiful flute-like song."}]},
+"51":{name:"Virginia",animals:[{t:"Virginia opossum",e:"\u{1F400}",f:"North America's only marsupial."},{t:"Northern cardinal",e:"\u{1F426}",f:"Virginia's bright red state bird."}]},
+"53":{name:"Washington",animals:[{t:"Orca",e:"\u{1F40B}",f:"Pods swim in Washington's coastal waters."},{t:"North American beaver",e:"\u{1F9AB}",f:"Washington's state animal."}]},
+"54":{name:"West Virginia",animals:[{t:"American black bear",e:"\u{1F43B}",f:"West Virginia's official state animal."},{t:"Northern cardinal",e:"\u{1F426}",f:"West Virginia's bright red state bird."}]},
+"55":{name:"Wisconsin",animals:[{t:"American badger",e:"\u{1F9A1}",f:"Wisconsin is nicknamed the Badger State."},{t:"American robin",e:"\u{1F426}",f:"Wisconsin's cheerful state bird."}]},
+"56":{name:"Wyoming",animals:[{t:"American bison",e:"\u{1F9AC}",f:"A huge, shaggy animal that once roamed in giant herds."},{t:"Gray wolf",e:"\u{1F43A}",f:"Lives and hunts in packs in Yellowstone."}]}
+};
+
+/* ---------- Map setup ---------- */
+const wrap = document.getElementById('map-wrap');
+const svg = d3.select('#svg');
+const g = svg.append('g');
+let currentView = 'world';
+let worldGeo = null, statesGeo = null;
+
+function sizeMap(features){
+  const w = wrap.clientWidth, h = wrap.clientHeight;
+  svg.attr('viewBox', `0 0 ${w} ${h}`);
+  const projection = d3.geoNaturalEarth1().fitSize([w-10,h-10], {type:'Sphere'});
+  const path = d3.geoPath(projection);
+  g.selectAll('path').attr('d', path);
+}
+
+const zoom = d3.zoom().scaleExtent([1,10]).on('zoom', (e) => g.attr('transform', e.transform));
+svg.call(zoom);
+
+function resetZoom(){ svg.call(zoom.transform, d3.zoomIdentity); }
+
+function drawWorld(){
+  currentView = 'world';
+  document.getElementById('backToWorld').style.display = 'none';
+  document.getElementById('hint').textContent = 'Tap any country';
+  resetZoom();
+  g.selectAll('path').remove();
+  g.selectAll('path')
+    .data(worldGeo.features)
+    .enter().append('path')
+    .attr('class', 'country')
+    .on('click', (event, d) => openCountry(String(Number(d.id))));
+  sizeMap(worldGeo);
+}
+
+function drawStates(){
+  currentView = 'states';
+  document.getElementById('backToWorld').style.display = 'block';
+  document.getElementById('hint').textContent = 'Tap any state';
+  resetZoom();
+  g.selectAll('path').remove();
+  g.selectAll('path')
+    .data(statesGeo.features)
+    .enter().append('path')
+    .attr('class', 'state')
+    .on('click', (event, d) => openState(String(Number(d.id))));
+  sizeMap(statesGeo);
+}
+
+document.getElementById('backToWorld').onclick = drawWorld;
+
+fetch('https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json')
+  .then(r => r.json())
+  .then(world => {
+    worldGeo = topojson.feature(world, world.objects.countries);
+    drawWorld();
+    window.addEventListener('resize', () => sizeMap(currentView === 'world' ? worldGeo : statesGeo));
+  });
+
+function loadStatesThenDraw(){
+  if (statesGeo) { drawStates(); return; }
+  fetch('https://cdn.jsdelivr.net/npm/us-atlas@3/states-10m.json')
+    .then(r => r.json())
+    .then(us => { statesGeo = topojson.feature(us, us.objects.states); drawStates(); });
+}
+
+/* ---------- Modal logic ---------- */
+const overlay = document.getElementById('overlay');
+const modalBody = document.getElementById('modalBody');
+document.getElementById('closeBtn').onclick = closeModal;
+overlay.onclick = (e) => { if (e.target === overlay) closeModal(); };
+function closeModal(){ overlay.classList.remove('show'); }
+
+const photoCache = {};
+async function getPhoto(title){
+  if (photoCache[title] !== undefined) return photoCache[title];
+  try {
+    const r = await fetch('https://en.wikipedia.org/api/rest_v1/page/summary/' + encodeURIComponent(title));
+    const j = await r.json();
+    const url = (j.thumbnail && j.thumbnail.source) || (j.originalimage && j.originalimage.source) || null;
+    photoCache[title] = url;
+    return url;
+  } catch(e) { photoCache[title] = null; return null; }
+}
+
+function flagUrl(cc){ return cc ? `https://flagcdn.com/w160/${cc}.png` : null; }
+
+function animalCardHTML(a, id){
+  return `<div class="animal-card">
+    <div id="${id}" class="emoji-fallback">${a.e}</div>
+    <div><p class="name">${a.t}</p><p class="fact">${a.f}</p></div>
+  </div>`;
+}
+
+function fillPhotos(animals, prefix){
+  animals.forEach(async (a, i) => {
+    const url = await getPhoto(a.t);
+    const holder = document.getElementById(prefix + i);
+    if (holder && url) {
+      const img = document.createElement('img');
+      img.src = url; img.alt = a.t;
+      holder.replaceWith(img);
+    }
+  });
+}
+
+async function openCountry(numericId){
+  overlay.classList.add('show');
+  modalBody.innerHTML = '<div class="spinner">Loading&hellip;</div>';
+
+  const curated = CURATED[numericId];
+  if (curated && curated.isUSA) {
+    closeModal();
+    loadStatesThenDraw();
+    return;
+  }
+
+  const displayName = (curated && curated.name) || 'This country';
+  const flag = curated && curated.cc ? flagUrl(curated.cc) : null;
+  const flagImg = flag ? `<img class="flag" src="${flag}" alt="${displayName} flag">` : '';
+
+  let animals = curated ? curated.animals : null;
+  let note = '';
+  if (!animals) {
+    animals = REGION_FALLBACK['Americas'];
+    note = `<div class="note">We don't have specific animal facts for this country yet, so here are some well-known animals instead.</div>`;
+  }
+
+  modalBody.innerHTML = `
+    <div id="modalHeader">${flagImg}<h2>${displayName}</h2></div>
+    ${note}
+    ${animals.map((a,i) => animalCardHTML(a, 'c'+i)).join('')}`;
+  fillPhotos(animals, 'c');
+}
+
+function openState(fipsId){
+  const s = STATE_DATA[fipsId];
+  overlay.classList.add('show');
+  if (!s) { modalBody.innerHTML = '<div class="note">No data for this state yet.</div>'; return; }
+  modalBody.innerHTML = `
+    <div id="modalHeader"><h2>${s.name}</h2></div>
+    ${s.animals.map((a,i) => animalCardHTML(a, 's'+i)).join('')}`;
+  fillPhotos(s.animals, 's');
+}
+</script>
+</body>
+</html>
